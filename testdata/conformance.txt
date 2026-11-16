@@ -94,7 +94,7 @@ crash-repro/jpeg-decoder/jd_095_exif_zero.jpg	half	7b3ae20f310161c2
 crash-repro/jpeg-decoder/jd_110_invalid_dht.jpg	native	02cdf5378ef031a0
 crash-repro/jpeg-decoder/jd_110_invalid_dht.jpg	rgba	7ada7bf987da5539
 crash-repro/jpeg-decoder/jd_110_invalid_dht.jpg	half	b23aaff9acd4b359
-crash-repro/jpeg-decoder/jd_125_oob_access.jpg	native	c17d105963c85796
+crash-repro/jpeg-decoder/jd_125_oob_access.jpg	native	068decd41846f2c8
 crash-repro/jpeg-decoder/jd_125_oob_access.jpg	rgba	c17d105963c85796
 crash-repro/jpeg-decoder/jd_125_oob_access.jpg	half	128d28926070af16
 crash-repro/jpeg-decoder/jd_130_progressive_jpeg.jpg	native	err:unsupported format
@@ -679,7 +679,7 @@ valid/blank_800x280.jpg	half	93637dbd9ef27c83
 valid/cmyk_logo.jpg	native	c8ad89dd2adedaec
 valid/cmyk_logo.jpg	rgba	2ffc2846af3bcb56
 valid/cmyk_logo.jpg	half	ea928e12a5a6dc2d
-valid/cymk.jpg	native	20cb20fd36b96ceb
+valid/cymk.jpg	native	57f06e5da6c297a2
 valid/cymk.jpg	rgba	20cb20fd36b96ceb
 valid/cymk.jpg	half	4980bb9897ed8604
 valid/extraneous-data.jpg	native	d06ad1adff2931d4
