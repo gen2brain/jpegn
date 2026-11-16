@@ -20,6 +20,24 @@ img, err := jpegn.Decode(r)
 force RGBA output, pick the chroma upsampling filter, apply the EXIF orientation, and scale by
 1/2, 1/4 or 1/8 inside the inverse transform, which costs less than a full decode.
 
+### Decoding rows
+
+```go
+r, err := jpegn.NewRowReader(data)
+defer r.Close()
+for {
+	rows, n, err := r.Next()    // n rows, r.RowBytes() apart, valid until the next call
+	if err == io.EOF {
+		break
+	}
+}
+```
+
+`NewRowReader` hands out the image a band of rows at a time, as Gray, RGBA or CMYK, equal to
+what `Decode` returns. A baseline image is decoded as its rows are read and holds a few MCU rows
+rather than the whole picture: a 48 megapixel 4:2:0 photograph decodes in 20 MB instead of
+254 MB, and a little faster. A progressive image is decoded whole first.
+
 ### Encoding
 
 ```go

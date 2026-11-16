@@ -154,35 +154,52 @@ func (d *decoder) decodeScan() (err error) {
 	return d.decodeScanInternal()
 }
 
+// scanParams is what an SOS header says about its scan.
+type scanParams struct {
+	n              int
+	comp           [4]int
+	ss, se, ah, al int
+}
+
 // decodeScanInternal handles the parsing of the SOS header and the main decoding loop.
 func (d *decoder) decodeScanInternal() error {
-	// A SOF9 frame carrying Huffman tables is mislabelled and decodes fine, but
-	// one without them is genuinely arithmetic coded and would come out as noise.
-	if d.isArith && !d.sawDHT {
-		return ErrUnsupported
-	}
-
-	if err := d.decodeLength(); err != nil {
+	p, err := d.scanHeader()
+	if err != nil {
 		return err
 	}
 
+	return d.decodeScanBody(p)
+}
+
+// scanHeader parses an SOS header and leaves the bit reader at its entropy-coded data.
+func (d *decoder) scanHeader() (scanParams, error) {
+	// A SOF9 frame carrying Huffman tables is mislabelled and decodes fine, but
+	// one without them is genuinely arithmetic coded and would come out as noise.
+	if d.isArith && !d.sawDHT {
+		return scanParams{}, ErrUnsupported
+	}
+
+	if err := d.decodeLength(); err != nil {
+		return scanParams{}, err
+	}
+
 	if d.size < 1 {
-		return ErrSyntax
+		return scanParams{}, ErrSyntax
 	}
 
 	nCompScan := int(d.jpegData[d.pos])
 	if d.length < (4+2*nCompScan) || nCompScan < 1 || nCompScan > 4 {
-		return ErrSyntax
+		return scanParams{}, ErrSyntax
 	}
 
 	// The fixed SOS header (count + 2 bytes/component + ss/se/ah/al) must be
 	// present, not merely declared, before indexing into it.
 	if d.size < 4+2*nCompScan {
-		return ErrSyntax
+		return scanParams{}, ErrSyntax
 	}
 
 	if err := d.skip(1); err != nil {
-		return err
+		return scanParams{}, err
 	}
 
 	qtNeeded := 0
@@ -203,7 +220,7 @@ func (d *decoder) decodeScanInternal() error {
 				c.acTabSel = int(d.jpegData[d.pos+1]) & 0x0F
 
 				if c.dcTabSel > 3 || c.acTabSel > 3 {
-					return ErrSyntax
+					return scanParams{}, ErrSyntax
 				}
 
 				found = true
@@ -213,16 +230,16 @@ func (d *decoder) decodeScanInternal() error {
 		}
 
 		if !found {
-			return ErrSyntax
+			return scanParams{}, ErrSyntax
 		}
 
 		if err := d.skip(2); err != nil {
-			return err
+			return scanParams{}, err
 		}
 	}
 
 	if (qtNeeded &^ d.qtAvail) != 0 {
-		return ErrSyntax
+		return scanParams{}, ErrSyntax
 	}
 
 	ss := int(d.jpegData[d.pos])
@@ -231,7 +248,7 @@ func (d *decoder) decodeScanInternal() error {
 	al := int(d.jpegData[d.pos+2]) & 0x0F
 
 	if err := d.skip(d.length); err != nil {
-		return err
+		return scanParams{}, err
 	}
 
 	d.buf = 0
@@ -241,6 +258,13 @@ func (d *decoder) decodeScanInternal() error {
 	// Reset EOB run at the start of each scan, as required by the standard (Annex G.2.3).
 	// This prevents excessive EOB runs from carrying over between scans.
 	d.eobRun = 0
+
+	return scanParams{n: nCompScan, comp: scanComp, ss: ss, se: se, ah: ah, al: al}, nil
+}
+
+// decodeScanBody decodes the entropy-coded data of a scan whose header p describes.
+func (d *decoder) decodeScanBody(p scanParams) error {
+	nCompScan, scanComp, ss, se, ah, al := p.n, p.comp, p.ss, p.se, p.ah, p.al
 
 	if d.isBaseline {
 		if ss != 0 || se != 63 || ah != 0 || al != 0 {

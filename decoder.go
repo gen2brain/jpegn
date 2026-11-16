@@ -62,6 +62,8 @@ type decoder struct {
 	adobeTransformValid bool                      // True if APP14 Adobe marker was found.
 	adobeTransform      uint8                     // Adobe color transform: 0=Unknown(RGB/CMYK), 1=YCbCr, 2=YCCK.
 	scaleDenom          int                       // IDCT scaling denominator: 1 (no scaling), 2 (1/2), 4 (1/4), 8 (1/8).
+	probe               bool                      // Stop at the first SOS, allocating no planes.
+	atSOS               bool                      // The probe stopped at an SOS marker.
 
 }
 
@@ -910,7 +912,7 @@ func (d *decoder) decodeSOF(configOnly bool) error {
 		// The stride must account for the scaled block size
 		c.stride = c.nBlocksX * outBlockW
 
-		if !configOnly {
+		if !configOnly && !d.probe {
 			if d.isProgressive {
 				// Progressive: Allocate coefficient buffer based on actual component dimensions
 				coeffSize := c.nBlocksX * c.nBlocksY * 64
@@ -940,7 +942,7 @@ func (d *decoder) decodeSOF(configOnly bool) error {
 	}
 
 	// Allocate the final RGBA buffer if we know we will need it
-	if !configOnly && (d.toRGBA || d.rgbOutput() || d.autoRotate) {
+	if !configOnly && !d.probe && (d.toRGBA || d.rgbOutput() || d.autoRotate) {
 		rgbaSize := d.width * d.height * 4
 		if rgbaSize <= 0 && (d.width > 0 && d.height > 0) {
 			return ErrOutOfMemory
@@ -1117,23 +1119,28 @@ func (d *decoder) decodeDRI() error {
 
 // convert handles upsampling of chroma components (if needed) and converts the final YCbCr/RGB pixel data to RGBA format.
 func (d *decoder) convert() error {
+	return d.convertComps(&d.comp, d.pixels, d.width, d.height)
+}
+
+// convertComps converts comp, which it may upsample in place, to RGBA in dst.
+func (d *decoder) convertComps(comp *[4]component, dst []byte, width, height int) error {
 	if d.ncomp == 3 && !d.isRGB &&
-		yCbCrToRGBAUpsampled(&d.comp[0], &d.comp[1], &d.comp[2], d.pixels, d.width, d.height, d.upsampleMethod) {
+		yCbCrToRGBAUpsampled(&comp[0], &comp[1], &comp[2], dst, width, height, d.upsampleMethod) {
 		return nil
 	}
 
 	for i := 0; i < d.ncomp; i++ {
-		c := &d.comp[i]
+		c := &comp[i]
 
-		if c.width < d.width || c.height < d.height {
-			if upsampleCubic(c, d.width, d.height, d.upsampleMethod) {
-				upsampleCatmullRom(c, d.width, d.height)
+		if c.width < width || c.height < height {
+			if upsampleCubic(c, width, height, d.upsampleMethod) {
+				upsampleCatmullRom(c, width, height)
 			} else {
-				upsampleNearestNeighbor(c, d.width, d.height)
+				upsampleNearestNeighbor(c, width, height)
 			}
 		}
 
-		if c.width < d.width || c.height < d.height {
+		if c.width < width || c.height < height {
 			return ErrInternal
 		}
 	}
@@ -1141,14 +1148,14 @@ func (d *decoder) convert() error {
 	if d.ncomp == 3 {
 		if d.isRGB {
 			// RGB to RGBA conversion
-			rgbToRGBA(&d.comp[0], &d.comp[1], &d.comp[2], d.pixels, d.width, d.height)
+			rgbToRGBA(&comp[0], &comp[1], &comp[2], dst, width, height)
 		} else {
 			// YCbCr to RGBA conversion
-			yCbCrToRGBA(&d.comp[0], &d.comp[1], &d.comp[2], d.pixels, d.width, d.height)
+			yCbCrToRGBA(&comp[0], &comp[1], &comp[2], dst, width, height)
 		}
 	} else if d.ncomp == 1 {
 		// Grayscale to RGBA conversion
-		grayToRGBA(&d.comp[0], d.pixels, d.width, d.height)
+		grayToRGBA(&comp[0], dst, width, height)
 	}
 
 	return nil
@@ -1352,6 +1359,11 @@ markerLoop:
 				return nil, ErrSyntax
 			}
 
+			if d.probe {
+				d.atSOS = true
+				break markerLoop
+			}
+
 			if err := d.decodeScan(); err != nil {
 				// Handle missing Huffman code (padding artifact), common in progressive JPEGs with incomplete tables.
 				if errors.Is(err, ErrMissingHuffmanCode) {
@@ -1465,7 +1477,7 @@ markerLoop:
 		return nil, ErrSyntax
 	}
 
-	if configOnly {
+	if configOnly || d.atSOS {
 		return nil, nil
 	}
 
@@ -1536,20 +1548,24 @@ func (d *decoder) convertToCMYK() (image.Image, error) {
 		return nil, ErrUnsupported
 	}
 
-	bounds := image.Rect(0, 0, d.width, d.height)
+	img := image.NewCMYK(image.Rect(0, 0, d.width, d.height))
+	d.cmykRows(&d.comp, img.Pix, img.Stride, d.width, d.height)
 
+	return img, nil
+}
+
+// cmykRows writes the first height rows of comp as CMYK, per the Adobe transform.
+func (d *decoder) cmykRows(comp *[4]component, pix []byte, stride, width, height int) {
 	// YCbCrK case: Convert YCbCr to RGB, treat RGB as CMY, apply inverted K
 	if d.adobeTransform == 2 {
-		img := image.NewCMYK(bounds)
-
 		// Convert YCbCr to RGB, which becomes CMY (RGB inversion cancels Adobe inversion)
-		for y := 0; y < d.height; y++ {
-			for x := 0; x < d.width; x++ {
+		for y := 0; y < height; y++ {
+			for x := 0; x < width; x++ {
 				// Get YCbCr values
-				yy := d.comp[0].pixels[y*d.comp[0].stride+x]
-				cb := d.comp[1].pixels[(y/d.comp[1].ssY)*d.comp[1].stride+(x/d.comp[1].ssX)]
-				cr := d.comp[2].pixels[(y/d.comp[2].ssY)*d.comp[2].stride+(x/d.comp[2].ssX)]
-				kk := d.comp[3].pixels[(y/d.comp[3].ssY)*d.comp[3].stride+(x/d.comp[3].ssX)]
+				yy := comp[0].pixels[y*comp[0].stride+x]
+				cb := comp[1].pixels[(y/comp[1].ssY)*comp[1].stride+(x/comp[1].ssX)]
+				cr := comp[2].pixels[(y/comp[2].ssY)*comp[2].stride+(x/comp[2].ssX)]
+				kk := comp[3].pixels[(y/comp[3].ssY)*comp[3].stride+(x/comp[3].ssX)]
 
 				// YCbCr to RGB conversion
 				yy1 := int32(yy)
@@ -1578,40 +1594,36 @@ func (d *decoder) convertToCMYK() (image.Image, error) {
 				}
 
 				// RGB becomes CMY (no inversion), K is inverted
-				offset := y*img.Stride + x*4
-				img.Pix[offset+0] = uint8(r) // C
-				img.Pix[offset+1] = uint8(g) // M
-				img.Pix[offset+2] = uint8(b) // Y
-				img.Pix[offset+3] = 255 - kk // K (inverted)
+				offset := y*stride + x*4
+				pix[offset+0] = uint8(r) // C
+				pix[offset+1] = uint8(g) // M
+				pix[offset+2] = uint8(b) // Y
+				pix[offset+3] = 255 - kk // K (inverted)
 			}
 		}
-		return img, nil
+		return
 	}
 
 	// CMYK case (adobeTransform == 0): Interleave channels with inversion
-	img := image.NewCMYK(bounds)
-
 	for i := 0; i < 4; i++ {
-		comp := &d.comp[i]
-		subsample := comp.ssX != 1 || comp.ssY != 1
+		c := &comp[i]
+		subsample := c.ssX != 1 || c.ssY != 1
 
-		for y := 0; y < d.height; y++ {
+		for y := 0; y < height; y++ {
 			sy := y
 			if subsample {
-				sy /= comp.ssY
+				sy /= c.ssY
 			}
-			for x := 0; x < d.width; x++ {
+			for x := 0; x < width; x++ {
 				sx := x
 				if subsample {
-					sx /= comp.ssX
+					sx /= c.ssX
 				}
 				// Adobe inversion: 255 - value
-				img.Pix[y*img.Stride+x*4+i] = 255 - comp.pixels[sy*comp.stride+sx]
+				pix[y*stride+x*4+i] = 255 - c.pixels[sy*c.stride+sx]
 			}
 		}
 	}
-
-	return img, nil
 }
 
 // DecodeExif reads EXIF metadata from a JPEG image. Absent tags stay zero.

@@ -11,7 +11,9 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"io/fs"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1690,6 +1692,64 @@ func conformanceDecode(data []byte, opts *Options) (result string, panicked bool
 	}
 
 	return fmt.Sprintf("%x", h.Sum(nil))[:16], false
+}
+
+// TestRowReaderConformance reads every corpus file through a RowReader in the
+// three conformance modes and checks the rows, an error or a panic against Decode.
+func TestRowReaderConformance(t *testing.T) {
+	root := conformanceRoot(t)
+	rng := rand.New(rand.NewPCG(7, 7))
+	outcome := func(f func() ([]byte, error)) (out []byte, res string) {
+		defer func() {
+			if r := recover(); r != nil {
+				res = fmt.Sprint("panic: ", r)
+			}
+		}()
+		out, err := f()
+		if err != nil {
+			return nil, "error: " + err.Error()
+		}
+
+		return out, "ok"
+	}
+	files, streamed := 0, 0
+	err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || !strings.HasSuffix(strings.ToLower(p), ".jpg") {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		files++
+		for _, m := range conformanceModes {
+			opts := &Options{}
+			if m.opts != nil {
+				*opts = *m.opts
+			}
+			want, wantRes := outcome(func() ([]byte, error) { return decodedRows(data, opts) })
+			var stream bool
+			got, gotRes := outcome(func() ([]byte, error) {
+				out, st, err := readAllRows(data, opts, rng)
+				stream = st
+
+				return out, err
+			})
+			if stream {
+				streamed++
+			}
+			if gotRes != wantRes || !bytes.Equal(got, want) {
+				t.Errorf("%s %s: RowReader %s (%d bytes, stream %v), Decode %s (%d bytes)",
+					p, m.name, gotRes, len(got), stream, wantRes, len(want))
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d files, %d reads streamed", files, streamed)
 }
 
 var updateConformance = flag.Bool("conformance.update", false, "rewrite testdata/conformance.txt")
