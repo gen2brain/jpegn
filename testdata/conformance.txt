@@ -176,8 +176,8 @@ crash-repro/zune-jpeg/zj_188_upsample_assert.jpg	native	af0e1823522e60d5
 crash-repro/zune-jpeg/zj_188_upsample_assert.jpg	rgba	9356a8a9bc02b2d1
 crash-repro/zune-jpeg/zj_188_upsample_assert.jpg	half	fd75e89eefc22e03
 crash-repro/zune-jpeg/zj_207_mcu_range_cmyk.jpg	native	err:unsupported format
-crash-repro/zune-jpeg/zj_207_mcu_range_cmyk.jpg	rgba	fca824666f705c49
-crash-repro/zune-jpeg/zj_207_mcu_range_cmyk.jpg	half	311d341ad0151798
+crash-repro/zune-jpeg/zj_207_mcu_range_cmyk.jpg	rgba	err:unsupported format
+crash-repro/zune-jpeg/zj_207_mcu_range_cmyk.jpg	half	err:unsupported format
 crash-repro/zune-jpeg/zj_243_progressive_lowres.jpg	native	484affc73635c8fc
 crash-repro/zune-jpeg/zj_243_progressive_lowres.jpg	rgba	085c7411b5219a57
 crash-repro/zune-jpeg/zj_243_progressive_lowres.jpg	half	f020e5c3a90f6a85
@@ -236,8 +236,8 @@ invalid/194531363df5b73f59c4c0517422f917.jpg	native	err:unsupported format
 invalid/194531363df5b73f59c4c0517422f917.jpg	rgba	err:unsupported format
 invalid/194531363df5b73f59c4c0517422f917.jpg	half	err:unsupported format
 invalid/1cbb1bb37d62c44f67374cd451643dc4.jpg	native	b21cb2e576d8791d
-invalid/1cbb1bb37d62c44f67374cd451643dc4.jpg	rgba	4c475c2119e9314a
-invalid/1cbb1bb37d62c44f67374cd451643dc4.jpg	half	3b5e0abdd7318d2c
+invalid/1cbb1bb37d62c44f67374cd451643dc4.jpg	rgba	95926f868f494382
+invalid/1cbb1bb37d62c44f67374cd451643dc4.jpg	half	af5b76ef4aed8061
 invalid/2183d39878e734cf79b62428b02fafb5.jpg	native	err:syntax error
 invalid/2183d39878e734cf79b62428b02fafb5.jpg	rgba	err:syntax error
 invalid/2183d39878e734cf79b62428b02fafb5.jpg	half	err:syntax error
@@ -677,11 +677,11 @@ valid/blank_800x280.jpg	native	e07f9c2aaf5534be
 valid/blank_800x280.jpg	rgba	58e7f204753de3d6
 valid/blank_800x280.jpg	half	93637dbd9ef27c83
 valid/cmyk_logo.jpg	native	c8ad89dd2adedaec
-valid/cmyk_logo.jpg	rgba	2ffc2846af3bcb56
-valid/cmyk_logo.jpg	half	ea928e12a5a6dc2d
+valid/cmyk_logo.jpg	rgba	af97cf51538c8592
+valid/cmyk_logo.jpg	half	c540fe83ac0c0d79
 valid/cymk.jpg	native	57f06e5da6c297a2
-valid/cymk.jpg	rgba	20cb20fd36b96ceb
-valid/cymk.jpg	half	4980bb9897ed8604
+valid/cymk.jpg	rgba	e9b366ece9c28132
+valid/cymk.jpg	half	fe6153589d8af9d9
 valid/extraneous-data.jpg	native	d06ad1adff2931d4
 valid/extraneous-data.jpg	rgba	c8825fe6d8af962b
 valid/extraneous-data.jpg	half	91d96b5ec30578bb
@@ -758,5 +758,5 @@ valid/testorig12.jpg	native	err:unsupported format
 valid/testorig12.jpg	rgba	err:unsupported format
 valid/testorig12.jpg	half	err:unsupported format
 valid/ycck.jpg	native	d3aa8f695a10ca31
-valid/ycck.jpg	rgba	3458e9bae752cdae
-valid/ycck.jpg	half	d293ddef31aac72b
+valid/ycck.jpg	rgba	f9452c64972d8937
+valid/ycck.jpg	half	a59265d3a9ca3bcf

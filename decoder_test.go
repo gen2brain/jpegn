@@ -66,6 +66,9 @@ var testCMYK []byte
 //go:embed testdata/test.ycck.jpg
 var testYCCK []byte
 
+//go:embed testdata/test.cmyk.2211.jpg
+var testCMYK2211 []byte
+
 //go:embed testdata/test.gray.jpg
 var testGRAY []byte
 
@@ -769,6 +772,59 @@ func testDecodeCMYK(t *testing.T) {
 
 // TestDecodeAdobeTransformZero checks that a color transform of zero does not
 // turn a grayscale or a CMYK image into RGBA.
+// TestDecodeFourComponents checks every pixel of a CMYK, a YCCK and a CMYK
+// image whose C and K are sampled 2x2 and M and Y 1x1, native and as RGBA,
+// against image/jpeg, whose inverse DCT rounds up to 4 apart on these files.
+func TestDecodeFourComponents(t *testing.T) {
+	const tolerance = 4
+	for _, c := range []struct {
+		name string
+		data []byte
+	}{{"cmyk", testCMYK}, {"ycck", testYCCK}, {"cmyk 2211", testCMYK2211}} {
+		ref, err := jpeg.Decode(bytes.NewReader(c.data))
+		if err != nil {
+			t.Fatalf("%s: image/jpeg: %v", c.name, err)
+		}
+		want := ref.(*image.CMYK)
+
+		img, err := Decode(bytes.NewReader(c.data))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got, ok := img.(*image.CMYK)
+		if !ok || got.Rect != want.Rect {
+			t.Fatalf("%s: got %T %v, want CMYK %v", c.name, img, img.Bounds(), want.Rect)
+		}
+
+		img, err = Decode(bytes.NewReader(c.data), &Options{ToRGBA: true})
+		if err != nil {
+			t.Fatalf("%s RGBA: %v", c.name, err)
+		}
+		rgba, ok := img.(*image.RGBA)
+		if !ok || rgba.Rect != want.Rect {
+			t.Fatalf("%s RGBA: got %T %v", c.name, img, img.Bounds())
+		}
+
+		for y := 0; y < want.Rect.Dy(); y++ {
+			for x := 0; x < want.Rect.Dx(); x++ {
+				w := want.Pix[y*want.Stride+x*4:][:4]
+				g := got.Pix[y*got.Stride+x*4:][:4]
+				for k := range 4 {
+					if !isClose(g[k], w[k], tolerance) {
+						t.Fatalf("%s: (%d,%d) is CMYK %v, want close to %v", c.name, x, y, g, w)
+					}
+				}
+				r, gg, b := color.CMYKToRGB(w[0], w[1], w[2], w[3])
+				p := rgba.Pix[y*rgba.Stride+x*4:][:4]
+				if !isClose(p[0], r, tolerance) || !isClose(p[1], gg, tolerance) ||
+					!isClose(p[2], b, tolerance) || p[3] != 255 {
+					t.Fatalf("%s RGBA: (%d,%d) is %v, want close to %v %v %v 255", c.name, x, y, p, r, gg, b)
+				}
+			}
+		}
+	}
+}
+
 func TestDecodeAdobeTransformZero(t *testing.T) {
 	eachTier(t, testDecodeAdobeTransformZero)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
+	"image/color"
 	"io"
 	"math"
 )
@@ -1124,6 +1125,22 @@ func (d *decoder) convert() error {
 
 // convertComps converts comp, which it may upsample in place, to RGBA in dst.
 func (d *decoder) convertComps(comp *[4]component, dst []byte, width, height int) error {
+	if d.ncomp == 4 {
+		if !d.adobeTransformValid {
+			return ErrUnsupported
+		}
+
+		d.cmykRows(comp, dst, width*4, width, height)
+
+		for i := 0; i < width*height*4; i += 4 {
+			p := dst[i : i+4 : i+4]
+			p[0], p[1], p[2] = color.CMYKToRGB(p[0], p[1], p[2], p[3])
+			p[3] = 255
+		}
+
+		return nil
+	}
+
 	if d.ncomp == 3 && !d.isRGB &&
 		yCbCrToRGBAUpsampled(&comp[0], &comp[1], &comp[2], dst, width, height, d.upsampleMethod) {
 		return nil
@@ -1555,17 +1572,28 @@ func (d *decoder) convertToCMYK() (image.Image, error) {
 }
 
 // cmykRows writes the first height rows of comp as CMYK, per the Adobe transform.
+// A component is sampled by its ratio to the largest sampling factor.
 func (d *decoder) cmykRows(comp *[4]component, pix []byte, stride, width, height int) {
+	mx, my := 1, 1
+	for i := 0; i < 4; i++ {
+		mx, my = max(mx, comp[i].ssX), max(my, comp[i].ssY)
+	}
+
+	var rx, ry [4]int
+	for i := 0; i < 4; i++ {
+		rx[i], ry[i] = mx/comp[i].ssX, my/comp[i].ssY
+	}
+
 	// YCbCrK case: Convert YCbCr to RGB, treat RGB as CMY, apply inverted K
 	if d.adobeTransform == 2 {
 		// Convert YCbCr to RGB, which becomes CMY (RGB inversion cancels Adobe inversion)
 		for y := 0; y < height; y++ {
 			for x := 0; x < width; x++ {
 				// Get YCbCr values
-				yy := comp[0].pixels[y*comp[0].stride+x]
-				cb := comp[1].pixels[(y/comp[1].ssY)*comp[1].stride+(x/comp[1].ssX)]
-				cr := comp[2].pixels[(y/comp[2].ssY)*comp[2].stride+(x/comp[2].ssX)]
-				kk := comp[3].pixels[(y/comp[3].ssY)*comp[3].stride+(x/comp[3].ssX)]
+				yy := comp[0].pixels[(y/ry[0])*comp[0].stride+x/rx[0]]
+				cb := comp[1].pixels[(y/ry[1])*comp[1].stride+x/rx[1]]
+				cr := comp[2].pixels[(y/ry[2])*comp[2].stride+x/rx[2]]
+				kk := comp[3].pixels[(y/ry[3])*comp[3].stride+x/rx[3]]
 
 				// YCbCr to RGB conversion
 				yy1 := int32(yy)
@@ -1607,20 +1635,12 @@ func (d *decoder) cmykRows(comp *[4]component, pix []byte, stride, width, height
 	// CMYK case (adobeTransform == 0): Interleave channels with inversion
 	for i := 0; i < 4; i++ {
 		c := &comp[i]
-		subsample := c.ssX != 1 || c.ssY != 1
 
 		for y := 0; y < height; y++ {
-			sy := y
-			if subsample {
-				sy /= c.ssY
-			}
+			row := c.pixels[(y/ry[i])*c.stride:]
 			for x := 0; x < width; x++ {
-				sx := x
-				if subsample {
-					sx /= c.ssX
-				}
 				// Adobe inversion: 255 - value
-				pix[y*stride+x*4+i] = 255 - c.pixels[sy*c.stride+sx]
+				pix[y*stride+x*4+i] = 255 - row[x/rx[i]]
 			}
 		}
 	}

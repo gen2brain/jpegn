@@ -180,10 +180,6 @@ func (r *RowReader) startStream() bool {
 
 	for i := 0; i < d.ncomp; i++ {
 		c := &d.comp[i]
-		if d.ncomp == 4 && (c.ssX != 1 || c.ssY != 1) {
-			return false
-		}
-
 		if c.height < d.height {
 			vertical = true
 		}
