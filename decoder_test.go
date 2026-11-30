@@ -990,8 +990,8 @@ func TestDecodeAutoRotate(t *testing.T) {
 		t.Fatalf("Dimensions not swapped correctly. Ref: %dx%d, Rotated: %dx%d", widthRef, heightRef, widthRot, heightRot)
 	}
 
-	if _, ok := imgRot.(*image.RGBA); !ok {
-		t.Fatalf("AutoRotate did not return an RGBA image, but %T", imgRot)
+	if _, ok := imgRot.(*image.YCbCr); !ok {
+		t.Fatalf("AutoRotate did not keep YCbCr, got %T", imgRot)
 	}
 
 	// Compare pixel data to verify rotation (90 CW).
@@ -999,9 +999,12 @@ func TestDecodeAutoRotate(t *testing.T) {
 	// Where H_src is the height of the original image.
 
 	// Helper function to compare pixels.
+	rot := image.NewRGBA(imgRot.Bounds())
+	DrawYCbCr(rot, imgRot.(*image.YCbCr), imgRot.Bounds().Min)
+
 	comparePixels := func(sx, sy, dx, dy int) {
 		pRef := imgRef.At(sx, sy).(color.RGBA)
-		pRot := imgRot.At(dx, dy).(color.RGBA)
+		pRot := rot.At(dx, dy).(color.RGBA)
 
 		// The colors should match very closely as rotation is a direct memory copy after conversion.
 		if !isClose(pRef.R, pRot.R, defaultTolerance) ||
@@ -1931,4 +1934,87 @@ func TestConformance(t *testing.T) {
 	}
 
 	t.Logf("%d files, %d entries, %d changed", len(files), len(got), changed)
+}
+
+func TestOrient(t *testing.T) {
+	files, err := fuzzCorpus.ReadDir("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tested := 0
+
+	for _, f := range files {
+		data, err := fuzzCorpus.ReadFile("testdata/" + f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		native, err := Decode(bytes.NewReader(data))
+		if err != nil {
+			continue
+		}
+
+		var subs []image.Image
+		switch m := native.(type) {
+		case *image.YCbCr:
+			subs = append(subs, m)
+			if b := m.Bounds(); b.Dx() > 5 && b.Dy() > 5 {
+				subs = append(subs, m.SubImage(image.Rect(1, 3, b.Dx()-2, b.Dy()-1)))
+			}
+		case *image.Gray:
+			subs = append(subs, m, m.SubImage(image.Rect(1, 1, m.Bounds().Dx(), m.Bounds().Dy())))
+		default:
+			continue
+		}
+
+		for _, src := range subs {
+			want := image.NewRGBA(image.Rect(0, 0, src.Bounds().Dx(), src.Bounds().Dy()))
+			if y, ok := src.(*image.YCbCr); ok {
+				DrawYCbCr(want, y, y.Rect.Min)
+			} else {
+				for py := 0; py < want.Rect.Dy(); py++ {
+					for px := 0; px < want.Rect.Dx(); px++ {
+						want.Set(px, py, src.At(src.Bounds().Min.X+px, src.Bounds().Min.Y+py))
+					}
+				}
+			}
+
+			for o := 2; o <= 8; o++ {
+				wantPix, ww, wh := orientRGBARef(want.Pix, want.Rect.Dx(), want.Rect.Dy(), o)
+
+				got := Orient(src, o)
+				gb := got.Bounds()
+				if gb.Dx() != ww || gb.Dy() != wh {
+					t.Fatalf("%s %v orientation %d: %v, want %dx%d", f.Name(), src.Bounds(), o, gb, ww, wh)
+				}
+
+				rgba := image.NewRGBA(image.Rect(0, 0, ww, wh))
+				switch g := got.(type) {
+				case *image.YCbCr:
+					DrawYCbCr(rgba, g, gb.Min)
+				case *image.RGBA:
+					for py := 0; py < wh; py++ {
+						copy(rgba.Pix[py*ww*4:(py+1)*ww*4], g.Pix[g.PixOffset(gb.Min.X, gb.Min.Y+py):])
+					}
+				default:
+					for py := 0; py < wh; py++ {
+						for px := 0; px < ww; px++ {
+							rgba.Set(px, py, got.At(gb.Min.X+px, gb.Min.Y+py))
+						}
+					}
+				}
+
+				if !bytes.Equal(rgba.Pix, wantPix) {
+					t.Errorf("%s %v orientation %d (%T) differs from the RGBA reference", f.Name(), src.Bounds(), o, got)
+				}
+
+				tested++
+			}
+		}
+	}
+
+	if tested == 0 {
+		t.Fatal("no images tested")
+	}
 }

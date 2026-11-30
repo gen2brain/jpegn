@@ -1,5 +1,7 @@
 package jpegn
 
+import "image"
+
 // upsampleStripRows is the number of chroma source rows upsampled per strip.
 const upsampleStripRows = 16
 
@@ -133,5 +135,40 @@ func yCbCrToRGBACatmullRom420(y, cb, cr *component, dst []byte, width, height in
 		carry = 3
 		r0 = r1
 		y0 = y1
+	}
+}
+
+// DrawYCbCr converts src from sp to RGBA in dst, as Decode with ToRGBA does.
+func DrawYCbCr(dst *image.RGBA, src *image.YCbCr, sp image.Point) {
+	r := dst.Bounds()
+	w := min(r.Dx(), src.Rect.Max.X-sp.X)
+	h := min(r.Dy(), src.Rect.Max.Y-sp.Y)
+
+	if w <= 0 || h <= 0 || sp.X < src.Rect.Min.X || sp.Y < src.Rect.Min.Y {
+		return
+	}
+
+	hs, vs := subsampling(src.SubsampleRatio)
+	cx0 := src.Rect.Min.X / hs
+
+	buf := make([]byte, 2*w)
+	cb, cr := buf[:w], buf[w:]
+
+	for row := 0; row < h; row++ {
+		y := sp.Y + row
+		base := (y/vs - src.Rect.Min.Y/vs) * src.CStride
+
+		for i := 0; i < w; i++ {
+			ci := base + (sp.X+i)/hs - cx0
+			cb[i], cr[i] = src.Cb[ci], src.Cr[ci]
+		}
+
+		yo := src.YOffset(sp.X, y)
+		ys := component{pixels: src.Y[yo : yo+w], stride: w}
+		cbs := component{pixels: cb, stride: w}
+		crs := component{pixels: cr, stride: w}
+
+		o := dst.PixOffset(r.Min.X, r.Min.Y+row)
+		yCbCrToRGBA(&ys, &cbs, &crs, dst.Pix[o:o+w*4], w, 1)
 	}
 }

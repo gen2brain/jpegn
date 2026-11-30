@@ -3,6 +3,7 @@ package jpegn
 import (
 	"bytes"
 	"fmt"
+	"image"
 	"image/color"
 	"math/rand"
 	"reflect"
@@ -475,5 +476,65 @@ func testYCbCrToRGBAUpsampled(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestDrawYCbCr(t *testing.T) {
+	files, err := fuzzCorpus.ReadDir("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tested := 0
+
+	for _, f := range files {
+		data, err := fuzzCorpus.ReadFile("testdata/" + f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		native, err := Decode(bytes.NewReader(data))
+		if err != nil {
+			continue
+		}
+
+		src, ok := native.(*image.YCbCr)
+		if !ok {
+			continue
+		}
+
+		ref, err := Decode(bytes.NewReader(data), &Options{ToRGBA: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := ref.(*image.RGBA)
+
+		got := image.NewRGBA(src.Rect)
+		DrawYCbCr(got, src, src.Rect.Min)
+
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Errorf("%s (%v): DrawYCbCr differs from Decode with ToRGBA", f.Name(), src.SubsampleRatio)
+		}
+
+		if b := src.Rect; b.Dx() > 7 && b.Dy() > 7 {
+			r := image.Rect(3, 5, b.Dx()-1, b.Dy()-2)
+			part := image.NewRGBA(image.Rect(10, 20, 10+r.Dx(), 20+r.Dy()))
+			DrawYCbCr(part, src, r.Min)
+
+			for y := 0; y < r.Dy(); y++ {
+				g := part.Pix[part.PixOffset(10, 20+y):][:r.Dx()*4]
+				w := want.Pix[want.PixOffset(r.Min.X, r.Min.Y+y):][:r.Dx()*4]
+				if !bytes.Equal(g, w) {
+					t.Fatalf("%s: region row %d differs", f.Name(), y)
+				}
+			}
+		}
+
+		tested++
+	}
+
+	if tested < 10 {
+		t.Fatalf("only %d YCbCr images tested", tested)
 	}
 }

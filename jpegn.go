@@ -116,7 +116,7 @@ type Options struct {
 	ToRGBA bool
 	// UpsampleMethod selects the chroma upsampling algorithm, for RGBA output only.
 	UpsampleMethod UpsampleMethod
-	// AutoRotate applies the EXIF orientation, forcing RGBA output when it transforms.
+	// AutoRotate applies the EXIF orientation, keeping the native color space except for CMYK.
 	AutoRotate bool
 	// ScaleDenom downscales during the IDCT. Valid values are 1, 2, 4 and 8; others are clamped.
 	ScaleDenom int

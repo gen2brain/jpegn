@@ -1254,6 +1254,186 @@ func orientRGBA(src []byte, w, h, orientation int) ([]byte, int, int) {
 	return dst, w, h
 }
 
+// Orient applies an EXIF orientation to img, keeping RGBA, YCbCr and Gray in their own color space.
+func Orient(img image.Image, orientation int) image.Image {
+	if orientation < 2 || orientation > 8 {
+		return img
+	}
+
+	switch m := img.(type) {
+	case *image.YCbCr:
+		if o := orientYCbCr(m, orientation); o != nil {
+			return o
+		}
+
+		rgba := image.NewRGBA(image.Rect(0, 0, m.Rect.Dx(), m.Rect.Dy()))
+		DrawYCbCr(rgba, m, m.Rect.Min)
+
+		return orientTight(rgba, orientation)
+	case *image.Gray:
+		w, h := m.Rect.Dx(), m.Rect.Dy()
+		pix := make([]byte, w*h)
+		for y := 0; y < h; y++ {
+			copy(pix[y*w:(y+1)*w], m.Pix[m.PixOffset(m.Rect.Min.X, m.Rect.Min.Y+y):])
+		}
+
+		pix, w, h = orientPlane(pix, w, h, orientation)
+
+		return &image.Gray{Pix: pix, Stride: w, Rect: image.Rect(0, 0, w, h)}
+	case *image.RGBA:
+		w, h := m.Rect.Dx(), m.Rect.Dy()
+		rgba := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			copy(rgba.Pix[y*w*4:(y+1)*w*4], m.Pix[m.PixOffset(m.Rect.Min.X, m.Rect.Min.Y+y):])
+		}
+
+		return orientTight(rgba, orientation)
+	}
+
+	return img
+}
+
+func orientTight(m *image.RGBA, orientation int) *image.RGBA {
+	pix, w, h := orientRGBA(m.Pix, m.Rect.Dx(), m.Rect.Dy(), orientation)
+
+	return &image.RGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}
+}
+
+func orientPoint(x, y, w, h, orientation int) (int, int) {
+	switch orientation {
+	case 2:
+		return w - 1 - x, y
+	case 3:
+		return w - 1 - x, h - 1 - y
+	case 4:
+		return x, h - 1 - y
+	case 5:
+		return y, x
+	case 6:
+		return h - 1 - y, x
+	case 7:
+		return h - 1 - y, w - 1 - x
+	case 8:
+		return y, w - 1 - x
+	}
+
+	return x, y
+}
+
+func orientPlane(src []byte, w, h, orientation int) ([]byte, int, int) {
+	dw, dh := w, h
+	if orientation >= 5 {
+		dw, dh = h, w
+	}
+
+	at := func(x, y int) int {
+		ox, oy := orientPoint(x, y, w, h, orientation)
+
+		return oy*dw + ox
+	}
+
+	base := at(0, 0)
+	stepX, stepY := at(1, 0)-base, at(0, 1)-base
+
+	dst := make([]byte, len(src))
+
+	for ty := 0; ty < h; ty += orientTile {
+		yEnd := min(ty+orientTile, h)
+
+		for tx := 0; tx < w; tx += orientTile {
+			xEnd := min(tx+orientTile, w)
+
+			for y := ty; y < yEnd; y++ {
+				o := base + y*stepY + tx*stepX
+				for _, v := range src[y*w+tx : y*w+xEnd] {
+					dst[o] = v
+					o += stepX
+				}
+			}
+		}
+	}
+
+	return dst, dw, dh
+}
+
+func subsampling(r image.YCbCrSubsampleRatio) (int, int) {
+	switch r {
+	case image.YCbCrSubsampleRatio422:
+		return 2, 1
+	case image.YCbCrSubsampleRatio420:
+		return 2, 2
+	case image.YCbCrSubsampleRatio440:
+		return 1, 2
+	case image.YCbCrSubsampleRatio411:
+		return 4, 1
+	case image.YCbCrSubsampleRatio410:
+		return 4, 2
+	}
+
+	return 1, 1
+}
+
+func subsampleRatio(hs, vs int) (image.YCbCrSubsampleRatio, bool) {
+	for _, r := range []image.YCbCrSubsampleRatio{image.YCbCrSubsampleRatio444, image.YCbCrSubsampleRatio422,
+		image.YCbCrSubsampleRatio420, image.YCbCrSubsampleRatio440, image.YCbCrSubsampleRatio411, image.YCbCrSubsampleRatio410} {
+		if h, v := subsampling(r); h == hs && v == vs {
+			return r, true
+		}
+	}
+
+	return 0, false
+}
+
+func orientYCbCr(m *image.YCbCr, orientation int) *image.YCbCr {
+	hs, vs := subsampling(m.SubsampleRatio)
+
+	nhs, nvs := hs, vs
+	if orientation >= 5 {
+		nhs, nvs = vs, hs
+	}
+
+	ratio, ok := subsampleRatio(nhs, nvs)
+	if !ok {
+		return nil
+	}
+
+	r := m.Rect
+	cx0, cy0 := r.Min.X/hs, r.Min.Y/vs
+	cw, ch := (r.Max.X+hs-1)/hs-cx0, (r.Max.Y+vs-1)/vs-cy0
+	pw, ph := cw*hs, ch*vs
+	ax, ay := r.Min.X-cx0*hs, r.Min.Y-cy0*vs
+
+	y := make([]byte, pw*ph)
+	for row := 0; row < r.Dy(); row++ {
+		copy(y[(ay+row)*pw+ax:(ay+row)*pw+ax+r.Dx()], m.Y[m.YOffset(r.Min.X, r.Min.Y+row):])
+	}
+
+	cb, cr := make([]byte, cw*ch), make([]byte, cw*ch)
+	for row := 0; row < ch; row++ {
+		o := m.COffset(r.Min.X, r.Min.Y) + row*m.CStride
+		copy(cb[row*cw:(row+1)*cw], m.Cb[o:])
+		copy(cr[row*cw:(row+1)*cw], m.Cr[o:])
+	}
+
+	y, pw2, _ := orientPlane(y, pw, ph, orientation)
+	cb, cw2, _ := orientPlane(cb, cw, ch, orientation)
+	cr, _, _ = orientPlane(cr, cw, ch, orientation)
+
+	x0, y0 := orientPoint(ax, ay, pw, ph, orientation)
+	x1, y1 := orientPoint(ax+r.Dx()-1, ay+r.Dy()-1, pw, ph, orientation)
+	rect := image.Rect(min(x0, x1), min(y0, y1), max(x0, x1)+1, max(y0, y1)+1)
+
+	return &image.YCbCr{
+		Y:              y[rect.Min.Y*pw2+rect.Min.X:],
+		Cb:             cb,
+		Cr:             cr,
+		YStride:        pw2,
+		CStride:        cw2,
+		SubsampleRatio: ratio,
+		Rect:           rect,
+	}
+}
+
 // decode reads the JPEG stream from a byte slice, parses all segments, decodes the scan data, and performs color conversion.
 // If configOnly is true, it stops after reading the image metadata (SOF marker).
 func (d *decoder) decode(jpegData []byte, configOnly bool) (image.Image, error) {
@@ -1510,7 +1690,7 @@ markerLoop:
 	}
 
 	needsRotation := d.autoRotate && d.orientation > 1
-	needsRGBA := d.toRGBA || d.rgbOutput() || needsRotation
+	needsRGBA := d.toRGBA || d.rgbOutput() || (needsRotation && d.ncomp == 4)
 
 	if needsRGBA {
 		if d.pixels == nil && (d.width > 0 && d.height > 0) {
@@ -1537,13 +1717,19 @@ markerLoop:
 
 	switch d.ncomp {
 	case 1:
-		return &image.Gray{
+		img := &image.Gray{
 			Pix:    d.comp[0].pixels,
 			Stride: d.comp[0].stride,
 			Rect:   rect,
-		}, nil
+		}
+
+		if needsRotation {
+			return Orient(img, d.orientation), nil
+		}
+
+		return img, nil
 	case 3:
-		return &image.YCbCr{
+		img := &image.YCbCr{
 			Y:              d.comp[0].pixels,
 			Cb:             d.comp[1].pixels,
 			Cr:             d.comp[2].pixels,
@@ -1551,7 +1737,13 @@ markerLoop:
 			CStride:        d.comp[1].stride,
 			SubsampleRatio: d.subsampleRatio,
 			Rect:           rect,
-		}, nil
+		}
+
+		if needsRotation {
+			return Orient(img, d.orientation), nil
+		}
+
+		return img, nil
 	case 4:
 		return d.convertToCMYK()
 	default:
