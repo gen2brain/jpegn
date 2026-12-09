@@ -80,6 +80,7 @@ rotation should write.
 package jpegn
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -149,6 +150,10 @@ type readerWithLen interface {
 
 // readAllData reads data from r, pre-allocating if the size is known.
 func readAllData(r io.Reader) ([]byte, error) {
+	if b, ok := r.(*bytes.Buffer); ok {
+		return b.Bytes(), nil
+	}
+
 	// Pre-allocate buffer if the reader knows its remaining length.
 	// This significantly reduces allocations compared to io.ReadAll for large images.
 	if rl, ok := r.(readerWithLen); ok {
